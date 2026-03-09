@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Manpower Report Generator - Mahamudul Hasan</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; padding: 40px; background-color: #f0f2f5; margin: 0; position: relative; min-height: 100vh; }
+        .box { max-width: 600px; margin: 50px auto; background: #fff; padding: 40px; border-radius: 12px; box-shadow: 0 4px 25px rgba(0,0,0,0.1); border-top: 8px solid #1f4e78; text-align: center; }
+        h2 { color: #1f4e78; margin-bottom: 30px; }
+        .upload-area { border: 2px dashed #1f4e78; padding: 40px; text-align: center; border-radius: 10px; background: #fafafa; margin-bottom: 30px; cursor: pointer; }
+        .upload-label { font-weight: bold; color: #1f4e78; display: block; margin-bottom: 15px; font-size: 18px; }
+        button { background: #1f4e78; color: #fff; border: none; padding: 15px; width: 100%; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 16px; transition: 0.3s; }
+        button:hover { background: #153956; transform: translateY(-2px); }
+        .footer-credit { position: fixed; bottom: 20px; right: 20px; font-size: 12px; color: #555; font-weight: bold; font-style: italic; }
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <h2>Daily Man Power Report Summary</h2>
+    <div class="upload-area" onclick="document.getElementById('dbFile').click()">
+        <label class="upload-label">Upload daily OT details</label>
+        <input type="file" id="dbFile" accept=".xlsx, .xls" style="display:none">
+        <span id="fileName" style="color:#666;">No file selected</span>
+    </div>
+    <button onclick="generateExcel()">Download Your Summary Report</button>
+</div>
+
+<div class="footer-credit">System Create By Mahamudul Hasan</div>
+
+<script>
+    document.getElementById('dbFile').onchange = function() {
+        if(this.files[0]) document.getElementById('fileName').innerText = this.files[0].name;
+    };
+
+    const designationGroups = {
+        "Jr. Operator/Operator/Sr. Operator": ["OPERATOR", "JR. OPERATOR", "SR. OPERATOR"],
+        "Asst. Operator": ["ASST. OPERATOR"],
+        "Ironman/Line Ironman": ["IRONMAN", "LINE IRONMAN", "JR. IRONMAN", "SR. IRONMAN"],
+        "Inputman/Jr. Inputman": ["INPUTMAN", "JR. INPUTMAN"],
+        "Supervisor/Jr. Supervisor/Sr. Supervisor": ["SUPERVISOR", "JR. SUPERVISOR", "SR. SUPERVISOR"],
+        "Line Chief": ["LINE CHIEF"]
+    };
+
+    // Sections to be excluded from the report
+    const excludeList = ["PR- APW LASER", "PR QUALITY", "PRODUCTION"];
+
+    function generateExcel() {
+        const file = document.getElementById('dbFile').files[0];
+        if (!file) { alert("Please upload the file!"); return; }
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const data = new Uint8Array(e.target.result);
+            const workbook = XLSX.read(data, { type: 'array' });
+            const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {range: 4});
+
+            let summary = {};
+            let foundLines = new Set();
+
+            jsonData.forEach(row => {
+                let subSec = String(row['Sub Section'] || '').trim();
+                let subSecUpper = subSec.toUpperCase();
+                let desig = String(row['Designation'] || '').trim().toUpperCase();
+                let status = String(row['Attendance Status'] || '').trim().toUpperCase();
+
+                const isValidPrefix = ["SM", "JM", "TS", "RS", "PR"].some(p => subSecUpper.startsWith(p));
+                const isExcluded = excludeList.includes(subSecUpper);
+
+                if (isValidPrefix && !isExcluded && subSec !== "") {
+                    foundLines.add(subSec);
+                    if (!summary[subSec]) {
+                        summary[subSec] = {};
+                        Object.keys(designationGroups).forEach(g => summary[subSec][g] = {p:0, a:0, l:0});
+                    }
+
+                    for (let group in designationGroups) {
+                        if (designationGroups[group].includes(desig)) {
+                            if (status === 'P' || status === 'LA') summary[subSec][group].p++;
+                            else if (status === 'AB' || status === 'A' || status === '') summary[subSec][group].a++;
+                            else if (['CL', 'SL', 'SPL', 'EL', 'CSL'].includes(status)) summary[subSec][group].l++;
+                            break;
+                        }
+                    }
+                }
+            });
+
+            // Logical sorting for RMG Lines
+            const sortedLines = Array.from(foundLines).sort((a, b) => {
+                const order = ["SM", "JM", "TS", "RS", "PR"];
+                const prefixA = a.substring(0, 2);
+                const prefixB = b.substring(0, 2);
+                if (prefixA !== prefixB) return order.indexOf(prefixA) - order.indexOf(prefixB);
+                return a.localeCompare(b);
+            });
+
+            const today = new Date().toLocaleDateString();
+            const aoaData = [
+                ["FRIENDS KNITTINGS LIMITED"], 
+                ["Daily Man Power Report Summary"], 
+                ["Report Date : " + today], 
+                ["Line No", "Jr. Operator/Operator/Sr. Operator", "", "", "Asst. Operator", "", "", "Ironman/Line Ironman", "", "", "Inputman/Jr. Inputman", "", "", "Supervisor/Jr. Supervisor/Sr. Supervisor", "", "", "Line Chief", "", ""],
+                ["Sub Section", "Present", "Absent", "Leave", "Present", "Absent", "Leave", "Present", "Absent", "Leave", "Present", "Absent", "Leave", "Present", "Absent", "Leave", "Present", "Absent", "Leave"]
+            ];
+
+            sortedLines.forEach(line => {
+                let excelRow = [line];
+                Object.keys(designationGroups).forEach(group => {
+                    excelRow.push(summary[line][group].p, summary[line][group].a, summary[line][group].l);
+                });
+                aoaData.push(excelRow);
+            });
+
+            const ws = XLSX.utils.aoa_to_sheet(aoaData);
+            
+            // Layout Merges
+            ws['!merges'] = [
+                { s: {r: 0, c: 0}, e: {r: 0, c: 18} }, 
+                { s: {r: 1, c: 0}, e: {r: 1, c: 18} }, 
+                { s: {r: 2, c: 0}, e: {r: 2, c: 18} }, 
+                { s: {r: 3, c: 1}, e: {r: 3, c: 3} }, 
+                { s: {r: 3, c: 4}, e: {r: 3, c: 6} },
+                { s: {r: 3, c: 7}, e: {r: 3, c: 9} },
+                { s: {r: 3, c: 10}, e: {r: 3, c: 12} },
+                { s: {r: 3, c: 13}, e: {r: 3, c: 15} },
+                { s: {r: 3, c: 16}, e: {r: 3, c: 18} }
+            ];
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Summary Report");
+            XLSX.writeFile(wb, "Manpower_Summary_Report.xlsx");
+        };
+        reader.readAsArrayBuffer(file);
+    }
+</script>
+</body>
+</html>
